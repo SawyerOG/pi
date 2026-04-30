@@ -1,0 +1,72 @@
+{
+  "$schema": "https://raw.githubusercontent.com/badlogic/pi-mono/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
+  "name": "kanagawa-theme",
+  "vars": {
+    "primary": "#7E9CD8",
+    "secondary": "#727169"
+  },
+  "colors": {
+    "accent": "primary",
+    "border": "#54546D",
+    "borderAccent": "#7FB4CA",
+    "borderMuted": "secondary",
+
+    "success": "#98BB6C",
+    "error": "#E46876",
+    "warning": "#DCA561",
+
+    "muted": "secondary",
+    "dim": "#54546D",
+
+    "text": "#DCD7BA",
+    "thinkingText": "#727169",
+
+    "selectedBg": "#2A2A37",
+    "userMessageBg": "#1F1F28",
+    "userMessageText": "#DCD7BA",
+
+    "customMessageBg": "#1F1F28",
+    "customMessageText": "#DCD7BA",
+    "customMessageLabel": "#7E9CD8",
+
+    "toolPendingBg": "#2A2A37",
+    "toolSuccessBg": "#223249",
+    "toolErrorBg": "#3A1E2A",
+    "toolTitle": "#7E9CD8",
+    "toolOutput": "#DCD7BA",
+
+    "mdHeading": "#E6C384",
+    "mdLink": "#7E9CD8",
+    "mdLinkUrl": "#7FB4CA",
+    "mdCode": "#7FB4CA",
+    "mdCodeBlock": "#DCD7BA",
+    "mdCodeBlockBorder": "#7E9CD8",
+    "mdQuote": "#727169",
+    "mdQuoteBorder": "#54546D",
+    "mdHr": "#54546D",
+    "mdListBullet": "#7FB4CA",
+
+    "toolDiffAdded": "#98BB6C",
+    "toolDiffRemoved": "#E46876",
+    "toolDiffContext": "#727169",
+
+    "syntaxComment": "#727169",
+    "syntaxKeyword": "#957FB8",
+    "syntaxFunction": "#7E9CD8",
+    "syntaxVariable": "#E6C384",
+    "syntaxString": "#98BB6C",
+    "syntaxNumber": "#D27E99",
+    "syntaxType": "#7FB4CA",
+    "syntaxOperator": "#C0A36E",
+    "syntaxPunctuation": "#727169",
+
+    "thinkingOff": "#727169",
+    "thinkingMinimal": "#7E9CD8",
+    "thinkingLow": "#7FB4CA",
+    "thinkingMedium": "#957FB8",
+    "thinkingHigh": "#D27E99",
+    "thinkingXhigh": "#E46876",
+
+    "bashMode": "#E6C384"
+  }
+}
