@@ -2,19 +2,14 @@
 
 Use these examples when implementing or reviewing React code under the `react-principals` skill.
 
-## Example: Query data shaped for selection
+## Example: Feature-local `queries.ts` hook with render-ready data
 
 ```tsx
-import * as React from "react"
+// projects/queries.ts
 import { useQuery } from "@tanstack/react-query"
+import type { Project } from "./types"
 
-type Project = {
-  id: string
-  name: string
-  status: "active" | "paused"
-}
-
-type ProjectsData = {
+type ProjectsQueryData = {
   ids: string[]
   byId: Record<string, Project>
 }
@@ -24,17 +19,26 @@ async function fetchProjects(): Promise<Project[]> {
   return response.json()
 }
 
-export function ProjectsPane() {
-  const [selectedProjectId, setSelectedProjectId] = React.useState<string | null>(null)
-
-  const projectsQuery = useQuery({
+export function useProjectsQuery() {
+  return useQuery({
     queryKey: ["projects"],
     queryFn: fetchProjects,
-    select: (projects): ProjectsData => ({
+    select: (projects): ProjectsQueryData => ({
       ids: projects.map((project) => project.id),
       byId: Object.fromEntries(projects.map((project) => [project.id, project])),
     }),
   })
+}
+```
+
+```tsx
+// projects/ProjectsPane.tsx
+import * as React from "react"
+import { useProjectsQuery } from "./queries"
+
+export function ProjectsPane() {
+  const [selectedProjectId, setSelectedProjectId] = React.useState<string | null>(null)
+  const projectsQuery = useProjectsQuery()
 
   if (projectsQuery.isLoading) return <div>Loading...</div>
   if (projectsQuery.isError) return <div>Failed to load projects</div>
@@ -56,6 +60,12 @@ export function ProjectsPane() {
   )
 }
 
+type Project = {
+  id: string
+  name: string
+  status: "active" | "paused"
+}
+
 type ProjectListProps = {
   ids: string[]
   byId: Record<string, Project>
@@ -70,10 +80,7 @@ function ProjectList({ ids, byId, selectedProjectId, onSelectProject }: ProjectL
         const project = byId[id]
         return (
           <li key={id}>
-            <button
-              data-active={id === selectedProjectId}
-              onClick={() => onSelectProject(id)}
-            >
+            <button data-active={id === selectedProjectId} onClick={() => onSelectProject(id)}>
               {project.name}
             </button>
           </li>
@@ -90,13 +97,47 @@ function ProjectDetails({ project }: { project: Project | null }) {
 ```
 
 Why this matches the principles:
-- query is called in the component that uses the data
-- the query is not hidden behind a custom hook
-- query `select` shapes the server response into `ids` + `byId`
+- query hook lives in the feature’s `queries.ts`
+- query keys stay colocated there
+- the query result is render-ready
 - local state stores only `selectedProjectId`
-- no repeated `.find()` in render
-- no `useEffect` is needed for selection or data shaping
-- child components receive plain data, not the full query object
+- selected lookup uses `byId`, not `.find()`
+- no `useEffect` is needed for shaping or selection
+
+## Example: Render-ready transformation in query/select
+
+```tsx
+// images/queries.ts
+import { useQuery } from "@tanstack/react-query"
+
+type ImagePreview = {
+  id: string
+  imageUrl: string
+}
+
+async function fetchImagePreview(id: string): Promise<ImagePreview> {
+  const response = await fetch(`/api/images/${id}`)
+  const blob = await response.blob()
+
+  return {
+    id,
+    imageUrl: URL.createObjectURL(blob),
+  }
+}
+
+export function useImagePreviewQuery(id: string | null) {
+  return useQuery({
+    queryKey: ["image-preview", id],
+    queryFn: () => fetchImagePreview(id!),
+    enabled: id !== null,
+  })
+}
+```
+
+Why this matches the principles:
+- post-fetch transformation happens in the query layer
+- the component receives render-ready `imageUrl`
+- no effect-managed conversion step exists in the component
 
 ## Example: Shared UI state with Zustand + Immer
 
@@ -162,36 +203,60 @@ Why this matches the principles:
 
 ## Anti-patterns to avoid
 
-### Hiding React Query inside a custom hook
+### Cross-feature abstraction hook that hides ownership
 
 ```tsx
-function useProjectsQuery() {
+function useEntityQuery(entityType: string, id: string) {
   return useQuery({
-    queryKey: ["projects"],
-    queryFn: fetchProjects,
+    queryKey: ["entity", entityType, id],
+    queryFn: () => fetch(`/api/${entityType}/${id}`).then((r) => r.json()),
   })
-}
-
-export function ProjectsPane() {
-  const projectsQuery = useProjectsQuery()
-  return <div>{projectsQuery.data?.length}</div>
 }
 ```
 
 Why this is bad:
-- hides query ownership from the component using the data
-- makes keys, params, shaping, and invalidation less obvious
-- encourages abstraction before it is needed
+- hides feature ownership
+- weakens colocated query-key conventions
+- makes the feature’s server-state contract less explicit
+
+### Query transformation in `useEffect`
+
+```tsx
+const imageQuery = useImageQuery(imageId)
+const [imageUrl, setImageUrl] = React.useState<string | null>(null)
+
+React.useEffect(() => {
+  if (!imageQuery.data) return
+
+  const url = URL.createObjectURL(imageQuery.data.blob)
+  setImageUrl(url)
+
+  return () => URL.revokeObjectURL(url)
+}, [imageQuery.data])
+```
+
+Why this is bad:
+- uses an effect for post-fetch transformation
+- creates effect-managed render state
+- the query should return render-ready data instead
+
+### Repeated lookup by array scan
+
+```tsx
+const activeProject = projectsQuery.data?.find((project) => project.id === selectedProjectId)
+```
+
+Prefer storing `selectedProjectId` and reading from `byId` produced by the query layer.
 
 ### Copying query data into component state
 
 ```tsx
-const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: fetchProjects })
+const projectsQuery = useProjectsQuery()
 const [projects, setProjects] = React.useState<Project[]>([])
 
 React.useEffect(() => {
   if (projectsQuery.data) {
-    setProjects(projectsQuery.data)
+    setProjects(Object.values(projectsQuery.data.byId))
   }
 }, [projectsQuery.data])
 ```
@@ -199,7 +264,7 @@ React.useEffect(() => {
 Why this is bad:
 - duplicates server state
 - adds synchronization bugs
-- throws away React Query's ownership of the data
+- throws away React Query ownership of the data
 
 ### Storing server collections in Zustand
 
@@ -214,46 +279,16 @@ Why this is bad:
 - duplicates React Query cache responsibilities
 - introduces multiple sources of truth
 
-### Repeated lookup by array scan
-
-```tsx
-const activeProject = projectsQuery.data?.find((project) => project.id === selectedProjectId)
-```
-
-Prefer storing `selectedProjectId` and reading from a `byId` map produced by query `select`.
-
-### Using `useEffect` for ordinary data flow
-
-```tsx
-const [activeProject, setActiveProject] = React.useState<Project | null>(null)
-
-React.useEffect(() => {
-  if (!projectsQuery.data || !selectedProjectId) {
-    setActiveProject(null)
-    return
-  }
-
-  setActiveProject(
-    projectsQuery.data.find((project) => project.id === selectedProjectId) ?? null,
-  )
-}, [projectsQuery.data, selectedProjectId])
-```
-
-Why this is bad:
-- uses an effect for derivation that should happen during render
-- creates duplicate state
-- adds synchronization complexity for no benefit
-
 ### Unnecessary manual memoization in React 19
 
 ```tsx
 const projectIds = React.useMemo(
-  () => projectsQuery.data?.map((project) => project.id) ?? [],
+  () => projectsQuery.data?.ids ?? [],
   [projectsQuery.data],
 )
 ```
 
 Why this is bad:
-- this shaping belongs in query `select`
-- React 19 compiler already reduces the need for habitual memoization
+- the query should already return render-ready data
+- React 19 compiler reduces the need for habitual memoization
 - it adds noise without improving ownership or clarity

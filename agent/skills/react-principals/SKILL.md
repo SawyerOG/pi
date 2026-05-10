@@ -9,6 +9,17 @@ This document is policy, not suggestion.
 
 Use this skill when writing, refactoring, or reviewing React code for this team. Default to these rules unless a concrete constraint forces an exception. Any exception must be stated explicitly.
 
+## Project Override
+
+In this codebase, feature-local query hooks in a colocated `queries.ts` file are the preferred pattern.
+
+Use:
+- `feature/queries.ts` for TanStack Query hooks and query keys
+- `feature/types.ts` for related API/domain types
+- components for rendering and event wiring
+
+Do not inline `useQuery` in the component when the feature already uses a colocated `queries.ts` convention.
+
 ## Core Policy
 
 Classify state before writing code:
@@ -28,46 +39,78 @@ Do not mix these responsibilities without an explicit reason.
 - Do **not** mirror server payloads into Zustand unless you are intentionally creating a local draft/edit buffer
 - Trust the data returned by the query cache
 
-### 2. Call queries where the data is actually used
+### 2. Prefer feature-local query hooks in `queries.ts`
 
-- `useQuery` and `useMutation` must live in the component that consumes them
-- Do **not** wrap React Query in custom hooks as a normal pattern
-- Do **not** create `useThingQuery`, `useThingMutation`, or similar abstraction layers unless there is an unusually strong reason and the tradeoff is explicitly justified
-- Keep the query definition visible in the component so keys, params, shaping, invalidation, and usage remain local and readable
-- Do not fetch high in the tree and drill query results through multiple layers of props
-- Passing query results down one level is acceptable only when the child is very small/presentational and has no meaningful state of its own
-- Prefer colocated data usage over centralized container components
+In this repo, the preferred pattern is feature-local query hooks in `queries.ts`.
+
+- Keep query hooks in the feature’s `queries.ts`
+- Keep query keys colocated there
+- Keep related API/domain types in `types.ts`
+- Let components focus on rendering, event wiring, and local UI state
+
+Avoid cross-feature abstraction hooks that hide ownership.
+
+Prefer feature-local query hooks in `queries.ts` when:
+- the feature already follows that module structure
+- query keys need to stay colocated
+- multiple components in the feature share the same server-state contract
 
 ### 3. Use React Query's memoization instead of rebuilding derived data in render
 
-Use `select` to shape data into the structure the component needs.
+Use `select` to shape data into the structure the UI needs.
 
 Good uses of `select`:
 - build `byId` maps
+- build `byNumber` maps
 - build ordered `ids` arrays
 - precompute small view models
 - expose a component-ready shape
 
 Avoid:
-- repeated `.find()` over arrays during render when selection is driven by an id
+- repeated `.find()` over arrays during render when selection is driven by a key
 - unnecessary `useMemo` for data that can be derived once in `select`
 - copying query data into state just to make lookup easier
-- wrapping query definitions in custom hooks that hide data ownership and usage
+- cross-feature hooks that hide data ownership and server-state contracts
 
-### 4. Store keys in state, not duplicated objects
+### 4. Render-ready query results
+
+Prefer query results that are ready to render.
+
+Good:
+- query returns `imageUrl`
+- query returns `byId`
+- query returns `byNumber`
+- query returns filtered/sorted view models
+- query returns a component-ready response shape
+
+Avoid:
+- query returns raw blob and component converts it later
+- query returns array and component repeatedly scans it for active item lookup
+- query returns server data that is copied into effect-managed local state
+
+When queried data needs keyed lookup or render-ready post-processing, prefer doing that work in:
+1. the query function, or
+2. React Query `select`
+
+If queried data needs keyed lookup, shape it in query/select.
+If data is already local prop data, keep the rendering path declarative and effect-free.
+
+Do **not** use `useEffect` to transform fetched data into render-ready state.
+
+### 5. Store keys in state, not duplicated objects
 
 If the UI needs a selected entity:
-- store `selectedId` in local state or Zustand
-- read the selected record from query-derived data, ideally from a `byId` object created in `select`
+- store `selectedId`, `selectedKey`, or `selectedPageNumber` in local state or Zustand
+- read the selected record from query-derived keyed data, ideally from `byId`, `byKey`, or `byNumber`
+
+If UI state stores a selected key/id/page number, render code must read the active record from a keyed structure (`byId`, `byNumber`, etc.), not repeated `.find()` calls.
 
 Prefer this:
 
 ```tsx
 const [selectedUserId, setSelectedUserId] = React.useState<string | null>(null)
 
-const usersQuery = useQuery({
-  queryKey: ["users"],
-  queryFn: fetchUsers,
+const usersQuery = useUsersQuery({
   select: (users) => ({
     ids: users.map((user) => user.id),
     byId: Object.fromEntries(users.map((user) => [user.id, user])),
@@ -81,16 +124,16 @@ const activeUser = activeUserId ? usersQuery.data?.byId[activeUserId] : null
 Avoid this:
 
 ```tsx
-const usersQuery = useQuery({ queryKey: ["users"], queryFn: fetchUsers })
+const usersQuery = useUsersQuery()
 const [selectedUserId, setSelectedUserId] = React.useState<string | null>(null)
 const activeUser = usersQuery.data?.find((user) => user.id === selectedUserId)
 ```
 
-### 5. Mutations must update or invalidate server state cleanly
+### 6. Mutations must update or invalidate server state cleanly
 
 - Use `useMutation` for writes
 - Invalidate or update the relevant query cache after success
-- Keep mutation side effects close to the component that triggers them
+- Keep mutation side effects close to the feature that triggers them
 - Do not create separate ad-hoc client caches for server responses
 
 ## Effects and React 19 Compiler
@@ -104,6 +147,7 @@ Do **not** use it for:
 - copying props into state
 - copying query data into state
 - deriving render data
+- transforming fetched data into render-ready state
 - reacting to ordinary state changes when the logic can happen directly in an event handler or during render
 
 Before using `useEffect`, justify it explicitly. Valid reasons usually mean synchronizing React with an external system, such as:
@@ -115,6 +159,14 @@ Before using `useEffect`, justify it explicitly. Valid reasons usually mean sync
 - non-React libraries with lifecycle requirements
 
 If no external system exists, `useEffect` is almost certainly the wrong tool.
+
+Examples of transformation that belong in query/select, not `useEffect`:
+- blob → data URL
+- array → `byId` map
+- response → component-ready view model
+- paged response → `byNumber` structure
+
+If the component already receives local prop data in the correct shape, render from it directly instead of introducing effect-managed derived state.
 
 ### 2. React 19 compiler reduces manual memoization needs
 
@@ -152,62 +204,6 @@ instead of a wide flat object with many unrelated keys.
 - Keep actions in the store
 - Select only the smallest slice needed in each component
 
-Example:
-
-```ts
-import { create } from "zustand"
-import { immer } from "zustand/middleware/immer"
-
-type UsersStore = {
-  ui: {
-    filters: {
-      search: string
-      status: "all" | "active" | "archived"
-    }
-    selection: {
-      selectedUserId: string | null
-    }
-    dialogs: {
-      createOpen: boolean
-    }
-  }
-  actions: {
-    setSearch: (search: string) => void
-    setStatus: (status: "all" | "active" | "archived") => void
-    selectUser: (id: string | null) => void
-    setCreateOpen: (open: boolean) => void
-  }
-}
-
-export const useUsersStore = create<UsersStore>()(
-  immer((set) => ({
-    ui: {
-      filters: { search: "", status: "all" },
-      selection: { selectedUserId: null },
-      dialogs: { createOpen: false },
-    },
-    actions: {
-      setSearch: (search) =>
-        set((state) => {
-          state.ui.filters.search = search
-        }),
-      setStatus: (status) =>
-        set((state) => {
-          state.ui.filters.status = status
-        }),
-      selectUser: (id) =>
-        set((state) => {
-          state.ui.selection.selectedUserId = id
-        }),
-      setCreateOpen: (open) =>
-        set((state) => {
-          state.ui.dialogs.createOpen = open
-        }),
-    },
-  }))
-)
-```
-
 ### 4. Do not put server payloads in Zustand by default
 
 Good Zustand contents:
@@ -231,6 +227,8 @@ Prefer a feature folder with closely related files, for example:
 
 ```text
 users/
+  queries.ts
+  types.ts
   UsersScreen.tsx
   UsersTable.tsx
   UserDetails.tsx
@@ -243,7 +241,7 @@ If several tiny components are closely related and easier to understand together
 
 - Extract subcomponents when it improves readability
 - Keep similar tiny presentational components together when that is clearer
-- Avoid giant files that mix fetching, mutation logic, view state, rendering branches, and unrelated helpers all in one place
+- Avoid giant files that mix rendering, view state, and unrelated helpers all in one place
 - Prefer composition of small focused pieces
 
 ### 3. Group by feature, not by technical type alone
@@ -256,41 +254,51 @@ When asked to build React code, follow this order:
 
 1. Inspect the existing feature/module shape first
 2. Decide what is server state, shared client state, and local component state
-3. Put query/mutation hooks in the component that truly uses them
-4. Do not hide React Query behind custom hooks unless there is a clearly justified exception
-5. Use query `select` to shape server data for the UI
-6. Store ids/keys in state instead of storing selected objects
-7. Use Zustand with Immer for shared nested UI state
-8. Avoid `useEffect` unless synchronizing with an external system and the reason is explicit
-9. Avoid unnecessary manual memoization; React 19 compiler and query `select` should do most of the work
-10. Split large rendering blocks into small colocated subcomponents
-11. Keep prop APIs narrow and plain; avoid prop-drilling query objects through multiple layers
+3. Put feature query hooks and query keys in the feature’s `queries.ts`
+4. Keep related API/domain types in the feature’s `types.ts`
+5. Use the query function or query `select` to produce render-ready data
+6. Store ids/keys/page numbers in state instead of storing selected objects
+7. Read selected records from keyed structures, not repeated `.find()` calls
+8. Use Zustand with Immer for shared nested UI state
+9. Avoid `useEffect` unless synchronizing with an external system and the reason is explicit
+10. Avoid unnecessary manual memoization; React 19 compiler and query `select` should do most of the work
+11. Split large rendering blocks into small colocated subcomponents
+12. Keep prop APIs narrow and plain; avoid prop-drilling query objects through multiple layers
 
 ## Required Review Checklist
 
 When reviewing or refactoring, actively look for and fix these anti-patterns:
 
 - query data copied into `useState`
-- query definitions hidden behind custom hooks without strong justification
-- query results passed through many component layers
+- query logic moved out of the feature’s `queries.ts` without a strong reason
+- query keys separated from the feature’s query hooks
 - repeated `.find()` or array scans for selected item lookup
-- `useEffect` used for data flow, derivation, or synchronization that should not be an effect
+- `useEffect` used for data flow, derivation, or post-fetch transformation that should not be an effect
 - unnecessary `useMemo` / `useCallback`, especially where React 19 compiler or query `select` already covers the need
 - Zustand storing fetched server payloads
 - flat global stores with weak domain grouping
 - large components that should be split into tighter feature-local pieces
 - mutation flows that do not invalidate or update the query cache
 
+### Repo-specific review checks
+
+- Is the query in the feature’s `queries.ts` file?
+- Are query keys colocated there?
+- Is selected entity/page lookup keyed rather than `.find()` based?
+- Is post-fetch transformation happening in the query function or `select` instead of `useEffect`?
+
 ## Default Verdicts
 
 Apply these default decisions unless a concrete constraint is stated:
 
-- custom React Query hook for ordinary component data access → **reject**
+- cross-feature abstraction hook that hides feature ownership → **reject**
+- query outside the feature’s `queries.ts` without a good reason → **refactor back to feature-local query hook**
 - `useEffect` used for derivation, syncing props to state, or reacting to normal render data → **reject**
+- post-fetch transformation in `useEffect` instead of query/select → **refactor into query function or `select`**
 - server data copied from React Query into `useState` or Zustand → **reject**
-- repeated `.find()` / array scanning for selected queried records → **refactor to query `select` + id/key-based lookup**
+- repeated `.find()` / array scanning for selected queried records → **refactor to keyed lookup**
 - `useMemo` / `useCallback` added without a clear reason in React 19 → **remove**
-- query results passed through multiple component layers → **refactor to colocated query usage**
+- query results passed through multiple component layers → **refactor to tighter feature-local ownership**
 - flat Zustand store for feature UI state → **refactor to nested store shape**
 - large mixed-responsibility component → **split into tightly grouped subcomponents/modules**
 - mutation without cache invalidation or cache update plan → **incomplete; fix before accepting**
@@ -303,7 +311,7 @@ When producing code with this skill:
 - Follow existing naming/style conventions unless they conflict with this policy
 - If the current codebase conflicts with these rules, move it toward compliance with the smallest clean change
 - If you must deviate, state the reason explicitly
-- Any `useEffect`, custom React Query hook, or manual memoization must come with a clear justification
+- Any `useEffect`, manual memoization, or deviation from the feature-local `queries.ts` pattern must come with a clear justification
 - If two possible implementations exist, choose the one that better preserves these rules
 
 For additional examples, see [references/examples.md](references/examples.md).
