@@ -48,6 +48,16 @@ If `CONTEXT-MAP.md` does not exist and the repo appears multi-context:
 - Keep implementation details out of glossary definitions unless they are domain-significant
 - If a context update seems justified, draft the update in chat first and only propose writing it after explicit confirmation
 
+## Evidence Gathering + Context Mode
+
+When gathering evidence for planning, follow context-mode routing rules.
+
+- For grep, find, git history, tests, build output, logs, API responses, dependency scans, and large file analysis, prefer `ctx_batch_execute`, `ctx_execute`, `ctx_execute_file`, `ctx_search`, and `ctx_fetch_and_index`
+- Do **not** use raw `bash` or repeated `read` calls for large-output exploration when a context-mode tool fits
+- Ask for summaries, patterns, failures, counts, and anomalies — not raw output dumps
+- Read files with `read` when preparing to edit or when a small targeted code/doc read is actually needed
+- Treat context-mode as the default evidence-gathering path; treat this planning skill as the reasoning/workflow layer on top
+
 ## Output Shape
 
 When enough information is available, produce:
